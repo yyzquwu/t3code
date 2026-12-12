@@ -1,3 +1,7 @@
+> **Unofficial fork based on the [T3 Code source](https://github.com/pingdotgg/t3code).** This fork is independent. T3 Tools, Inc. has no affiliation with it and does not endorse or maintain it.
+>
+> I investigated a Windows update failure where all the windows close but the desktop process keeps the app files locked. [My proposed fix](https://github.com/pingdotgg/t3code/pull/49049) gives that process ten seconds to exit before a watchdog steps in. The original project's README follows.
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
