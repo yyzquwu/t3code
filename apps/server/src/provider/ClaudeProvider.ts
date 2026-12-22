@@ -227,7 +227,7 @@ function claudeAuthStatus(
 // Bedrock initialization includes backend startup and awsAuthRefresh, taking longer than first-party auth.
 const CAPABILITIES_PROBE_TIMEOUT_MS = 25_000;
 // Native CLI startup on Windows can exceed the shared probe deadline.
-const CLAUDE_VERSION_CHECK_TIMEOUT_MS = 20_000;
+const CLAUDE_VERSION_CHECK_TIMEOUT_MS = 60_000;
 
 const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
   "user",

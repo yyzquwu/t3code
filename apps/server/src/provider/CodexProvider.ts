@@ -141,8 +141,9 @@ const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;
 const CODEX_CONFIG_PROBE_TIMEOUT_MS = 3_000;
 const CODEX_CATALOG_REFRESH_POLL = "100 millis" as const;
 const CODEX_CLIENT_NAME = "T3 Code";
-// Handshake plus account/models/skills requests can exceed the shared 10s probe budget.
-const CODEX_AUTH_PROBE_TIMEOUT_MS = 20_000;
+// A cold app-server can take more than 20 seconds just to answer initialize.
+const CODEX_STATUS_PROBE_TIMEOUT_MS = 60_000;
+const CODEX_DISCOVERY_TIMEOUT_MS = 20_000;
 const CODEX_DISCOVERY_MARGIN_MS = 250;
 // `codex-cli 0.159.0`, `codex-cli 0.160.0-alpha.1` or the npm CLI's bare `0.1.4161006`.
 // Keep a prerelease suffix so compatibility stays unknown for it, as it does for `initialize`.
@@ -767,8 +768,16 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     } satisfies CodexAppServerProviderSnapshot;
   }
 
-  // Optional discovery must finish before the outer timeout can discard the account result.
-  const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
+  // A longer startup budget must not make a stalled optional request hold up a ready account.
+  const discoveryStartedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+  const discoveryTimeoutMs = resolveProviderProbeTimeoutMs(
+    "codex",
+    CODEX_DISCOVERY_TIMEOUT_MS,
+    input.environment,
+  );
+  const deadlineMs =
+    Math.min(spawnedAtMs + input.probeTimeoutMs, discoveryStartedAtMs + discoveryTimeoutMs) -
+    CODEX_DISCOVERY_MARGIN_MS;
   const [skillsResponse, models, { config, nativeUsage, rateLimits }] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
@@ -976,7 +985,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
   const resolvedEnvironment = providerProbeEnvironment(input.environment ?? process.env);
   const probeTimeoutMs = resolveProviderProbeTimeoutMs(
     "codex",
-    CODEX_AUTH_PROBE_TIMEOUT_MS,
+    CODEX_DISCOVERY_TIMEOUT_MS,
     resolvedEnvironment,
   );
   const startedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -1202,7 +1211,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
 
   const probeTimeoutMs = resolveProviderProbeTimeoutMs(
     "codex",
-    CODEX_AUTH_PROBE_TIMEOUT_MS,
+    CODEX_STATUS_PROBE_TIMEOUT_MS,
     resolvedEnvironment,
   );
   const probeResult = yield* probe({
