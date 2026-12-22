@@ -652,17 +652,35 @@ it.layer(
       }),
     );
 
-    it.effect("allows a slow successful Codex probe with a configured budget", () =>
+    it.effect.each([
+      { delay: 24, environment: {} },
+      { delay: 65, environment: { T3CODE_CODEX_PROBE_TIMEOUT_MS: "70000" } },
+    ])("accepts a successful Codex startup after $delay seconds", ({ delay, environment }) =>
       Effect.gen(function* () {
         const fiber = yield* checkCodexProviderStatus(
           defaultCodexSettings,
-          () => Effect.sleep("22 seconds").pipe(Effect.as(makeCodexProbeSnapshot())),
-          { T3CODE_CODEX_PROBE_TIMEOUT_MS: "60000" },
+          () => Effect.sleep(delay * 1_000).pipe(Effect.as(makeCodexProbeSnapshot())),
+          environment,
         ).pipe(Effect.forkChild);
-        yield* TestClock.adjust("22 seconds");
+        yield* TestClock.adjust(delay * 1_000);
         const status = yield* Fiber.join(fiber);
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "authenticated");
+      }),
+    );
+
+    it.effect("still times out when Codex never answers", () =>
+      Effect.gen(function* () {
+        const fiber = yield* checkCodexProviderStatus(
+          defaultCodexSettings,
+          () => Effect.never,
+          {},
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust("60 seconds");
+        const status = yield* Fiber.join(fiber);
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.auth.status, "unknown");
+        assert.match(status.message ?? "", /Timed out/);
       }),
     );
 
@@ -937,7 +955,7 @@ it.layer(
       }),
     );
 
-    it.effect("shows Codex usage that answers after three seconds inside the probe budget", () =>
+    it.effect("keeps Codex usage when optional skills discovery stalls", () =>
       Effect.gen(function* () {
         const usageRequested = yield* Deferred.make<void>();
         const spawner = ChildProcessSpawner.make(() =>
@@ -958,12 +976,12 @@ it.layer(
                 requiresOpenaiAuth: true,
               },
               "config/read": { config: {}, origins: {} },
-              "skills/list": { data: [] },
               "model/list": { data: [] },
             };
             const answer = (line: string) => {
               const { id, method } = JSON.parse(line) as { id?: number; method?: string };
               if (id === undefined || method === undefined) return Effect.void;
+              if (method === "skills/list") return Effect.void;
               if (method !== "account/rateLimits/read") {
                 return send({ id, result: results[method] ?? {} });
               }
@@ -1004,12 +1022,13 @@ it.layer(
             });
           }),
         );
-        const fiber = yield* checkCodexProviderStatus(defaultCodexSettings).pipe(
+        const fiber = yield* checkCodexProviderStatus(defaultCodexSettings, undefined, {}).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.forkChild,
         );
         yield* Deferred.await(usageRequested);
         yield* TestClock.adjust("25 seconds");
+        assert.isDefined(fiber.pollUnsafe());
         const status = yield* Fiber.join(fiber);
 
         assert.strictEqual(status.auth.status, "authenticated");
@@ -4859,6 +4878,29 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("accepts a slow Claude CLI startup before checking the account", () =>
+      Effect.gen(function* () {
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.sleep("24 seconds").pipe(
+            Effect.as(mockHandle({ stdout: "2.1.332 (Claude Code)", stderr: "", code: 0 })),
+          ),
+        );
+        const fiber = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({ tokenSource: "oauth" }),
+          {},
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("24 seconds");
+        const status = yield* Fiber.join(fiber);
+        assert.strictEqual(status.status, "ready");
+        assert.strictEqual(status.version, "2.1.332");
+        assert.strictEqual(status.auth.status, "authenticated");
+      }),
+    );
+
     it.effect("drops a retired gateway model when the surviving model is configured manually", () =>
       Effect.gen(function* () {
         const surviving = { value: "gateway/current", displayName: "Current", description: "" };
